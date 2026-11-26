@@ -76,6 +76,20 @@ The workflow uses `create_handoff`, `claim_handoff`, `checkpoint_handoff`, `veri
 
 **Verified with real Claude Code and Codex sessions.** Claude implemented part of a synthetic billing task, recorded passing tests and checkpointed before stopping. After deliberate changes to the code and an untracked file, a new Codex session reclaimed the expired handoff, identified stale evidence, repaired the regression, completed the remaining work and submitted fresh passing verification. The old claim token was rejected.
 
+## Agent Regression Tests (local preview)
+
+Compare two versions of `AGENTS.md` by running the same Laravel-style caching task in two Codex sessions. GYO grades the resulting edits with a functional PHP check and a Guardrail for the project's caching convention. [Run the comparison](mcp-server/README.md#agent-regression-tests-local-preview)
+
+## Reusable Agent Skills
+
+GYO-AGENTS includes three production-ready skills for Claude Code that you can invoke with slash commands:
+
+- **`/local-verify`** — Run and verify a worktree locally with separated claims for runtime, identity, readiness, loaded code, and behavior.
+- **`/implement-and-publish`** — Full implementation workflow with multi-stage review (Standards, Spec, Complexity) before commit and PR publication.
+- **`/diagnose-incident`** — Incident diagnosis, investigation, and resolution with decisive evidence loops.
+
+[Skills documentation](.claude/skills/README.md)
+
 ## What else you can do
 
 - **Generate agent instructions.** Use the [11 client templates](mcp-server/README.md#prompt-tools-11) to build instructions from your repo structure, commands, and conventions.
