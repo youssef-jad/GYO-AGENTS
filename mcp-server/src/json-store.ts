@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, resolve } from "path";
 
@@ -17,9 +17,17 @@ export function inScope(stored: string | null, requested: string | null): boolea
 /** A local JSON file shared by independent MCP server processes. */
 export class JsonStore<T extends { version: number }> {
     private readonly path: string;
+    private readonly lockTimeoutMs: number;
+    private readonly staleLockAgeMs: number;
 
-    constructor(fileName: string, private readonly initial: () => T) {
+    constructor(
+        fileName: string,
+        private readonly initial: () => T,
+        options: { lockTimeoutMs?: number; staleLockAgeMs?: number } = {}
+    ) {
         this.path = join(dataDirectory, fileName);
+        this.lockTimeoutMs = options.lockTimeoutMs ?? 5000;
+        this.staleLockAgeMs = options.staleLockAgeMs ?? 60000; // 1 minute
     }
 
     read(): T {
@@ -46,19 +54,79 @@ export class JsonStore<T extends { version: number }> {
         return data;
     }
 
+    /**
+     * Check if lock directory is stale and attempt cleanup
+     */
+    private tryCleanStaleLock(lockPath: string): boolean {
+        try {
+            const stats = statSync(lockPath);
+            const age = Date.now() - stats.mtimeMs;
+
+            if (age > this.staleLockAgeMs) {
+                // Lock is old, attempt to remove it
+                console.warn(`Detected stale lock (${Math.round(age/1000)}s old), attempting cleanup: ${lockPath}`);
+
+                try {
+                    // Try to remove pending file first
+                    const pendingPath = join(lockPath, "pending.json");
+                    try {
+                        unlinkSync(pendingPath);
+                    } catch (error) {
+                        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+                            console.warn(`Could not remove pending file: ${error}`);
+                        }
+                    }
+
+                    // Remove lock directory
+                    rmdirSync(lockPath);
+                    console.warn(`Successfully cleaned up stale lock: ${lockPath}`);
+                    return true;
+                } catch (error) {
+                    console.warn(`Failed to cleanup stale lock: ${error}`);
+                    return false;
+                }
+            }
+        } catch (error) {
+            // If we can't stat the lock, it might have been removed already
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+                return true; // Lock is gone, can proceed
+            }
+        }
+
+        return false;
+    }
+
     update<Result>(mutate: (data: T) => Result): Result {
         mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
         const lock = this.path + ".lock";
-        const deadline = Date.now() + 5000;
+        const deadline = Date.now() + this.lockTimeoutMs;
         const pause = new Int32Array(new SharedArrayBuffer(4));
+
+        let attemptedStaleCleanup = false;
+
         for (;;) {
             try {
                 mkdirSync(lock, { mode: 0o700 });
                 break;
             } catch (error) {
                 if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+
+                // Try stale lock cleanup once
+                if (!attemptedStaleCleanup) {
+                    attemptedStaleCleanup = true;
+                    if (this.tryCleanStaleLock(lock)) {
+                        continue; // Retry immediately after cleanup
+                    }
+                }
+
                 if (Date.now() >= deadline) {
-                    throw new Error(`Store is locked: ${lock}. If a writer was interrupted, close all GYO clients before removing the lock directory.`);
+                    const lockAge = this.getLockAge(lock);
+                    const ageStr = lockAge ? ` (${Math.round(lockAge/1000)}s old)` : '';
+                    throw new Error(
+                        `Store is locked: ${lock}${ageStr}. ` +
+                        `If a writer was interrupted, close all GYO clients before removing the lock directory manually. ` +
+                        `Locks older than ${this.staleLockAgeMs/1000}s are automatically cleaned up.`
+                    );
                 }
                 Atomics.wait(pause, 0, 0, 20);
             }
@@ -78,6 +146,15 @@ export class JsonStore<T extends { version: number }> {
                 if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
             }
             rmdirSync(lock);
+        }
+    }
+
+    private getLockAge(lockPath: string): number | null {
+        try {
+            const stats = statSync(lockPath);
+            return Date.now() - stats.mtimeMs;
+        } catch {
+            return null;
         }
     }
 }
