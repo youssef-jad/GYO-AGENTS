@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "build",
+      "command": "npm",
+      "args": ["run", "build", "--prefix", "mcp-server"],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "tests",
+      "command": "npm",
+      "args": ["run", "test:package", "--prefix", "mcp-server"],
+      "timeoutMs": 120000
+    }
+  ]
+}
